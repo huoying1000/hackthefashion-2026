@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hemline — Compare two coats</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="engine.js"></script>
+<script defer src="studio.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="brand">Hemline<span>.</span></div>
+<div class="badge">Offline simulation</div><button id="delete">Delete session</button></header>
+<main>
+<div id="empty" hidden>
+<p class="label">Privacy receipt</p><h1>Session deleted.</h1>
+<p id="receipt"></p>
+<p>Selections, errors and preferences cleared.</p>
+<p>Offline simulation · No Clothsy API call. No photos or data were sent.</p>
+<p>Built-in drawings remain available.</p>
+<button class="solid" id="restart">Start a new pair</button></div>
+<div id="work">
+<section class="intro">
+<div><h1>Which coat stays?</h1><p>Same dress form, same scale. Compare the cut and the cost.</p></div>
+<div id="views" role="group" aria-label="View mode">
+<button data-mode="both">Side by side</button><button data-mode="slide">Slider</button><button data-mode="a">A only</button><button data-mode="b">B only</button>
+</div></section>
+<div class="desk">
+<section aria-label="Coat comparison" id="canvas">
+<div id="tools"><button id="swap">Swap A ↔ B</button><button id="guide" aria-pressed="false">Hem guides</button><span id="hem-note" role="status"></span></div>
+<div id="stage"></div>
+<div id="scrub" hidden><label for="divider">A</label><input type="range" id="divider" min="0" max="100" value="50" aria-label="Share of option A"><span>B</span></div>
+<div id="summary"></div>
+</section>
+<aside>
+<div class="line"><h2>Coat rack</h2><small>Sample USD</small></div>
+<p>Pick A or B to replace one coat.</p>
+<div id="rack"></div>
+<div id="decision"></div>
+</aside>
+</div>
+<footer><span>Original illustrations · No photos or size predictions · No Clothsy API call</span>
+<div id="faults" role="group" aria-label="Simulate a failed preview">
+<span>Simulate failure</span>
+<button id="fail-a" data-fault="0" aria-label="Simulate A failure">A</button>
+<button id="fail" data-fault="1" aria-label="Simulate B failure">B</button>
+<button id="fail-both" data-fault="01" aria-label="Simulate both failures">Both</button></div></footer>
+</div>
+<div id="notice" class="sr" role="status"></div>
+</main>
+</body></html>
