@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Fitting lab · Hemline</title>
+  <link rel="stylesheet" href="./fitting-lab.css">
+  <script src="./fitting-lab.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="./index.html" class="brand" aria-label="Back to Hemline comparison">Hemline<span>.</span></a>
+  <a href="./index.html" class="back">← Compare coats</a>
+  <span class="badge" id="badge">Local simulation</span>
+  <button id="delete" class="quiet">Clear local data</button>
+</header>
+<main>
+  <section id="empty" hidden>
+    <p class="number">Hemline / Fitting lab</p>
+    <h1 id="empty-title" tabindex="-1">Fitting cleared</h1>
+    <p id="empty-info" role="status"></p>
+    <button id="restart" class="solid">Start with a sample pair</button>
+  </section>
+  <div id="work">
+    <div class="title">
+      <h1>Fitting <em>lab</em></h1>
+      <p>Layer a garment on a mannequin. See the outlines together before you compare.</p>
+    </div>
+    <div class="layout">
+      <section class="source" aria-label="Input studio">
+        <fieldset class="modes" id="modes">
+          <legend>Mode</legend>
+          <label class="mode-option" id="mode-mock">
+            <input type="radio" name="mode" value="mock" checked>
+            <span><b>Local simulation</b><small>Synthetic images stay on this device.</small></span>
+          </label>
+          <label class="mode-option" id="mode-live">
+            <input type="radio" name="mode" value="clothsy" disabled aria-describedby="live-note">
+            <span><b>Clothsy</b><small id="live-note">Checking whether this server allows Clothsy…</small></span>
+          </label>
+        </fieldset>
+        <p class="lifetime"><strong>Local jobs expire in 5 minutes.</strong> Clothsy uploads are available for 24 hours. Switching modes or clearing local data cannot delete an upload at Clothsy.</p>
+        <p id="mode-status" class="sr" role="status"></p>
+        <div class="row"><h2>Choose two images</h2><button id="samples" class="link">Reset samples</button></div>
+        <p class="hint" id="hint">Synthetic artwork only · PNG or JPEG · Up to 4 MB per file<br>128–4096 px per side, up to 12 megapixels. No personal photos.</p>
+        <div class="pair">
+          <section class="layer" id="model">
+            <div class="tile"><span>01</span><img alt="Model preview" hidden><small class="placeholder">Model</small></div>
+            <div class="tile-info"><div><h3>Model</h3><small id="model-info"></small></div>
+              <button class="choose" aria-label="Choose model image">Choose</button></div>
+            <input type="file" accept="image/jpeg,image/png" hidden>
+          </section>
+          <section class="layer" id="garment">
+            <div class="tile"><span>02</span><img alt="Garment preview" hidden><small class="placeholder">Garment</small></div>
+            <div class="tile-info"><div><h3>Garment</h3><small id="garment-info"></small></div>
+              <button class="choose" aria-label="Choose garment image">Choose</button></div>
+            <input type="file" accept="image/jpeg,image/png" hidden>
+          </section>
+        </div>
+        <div class="rack" role="group" aria-label="Sample garments">
+          <button data-coat="trench">Trench</button><button data-coat="box">Crop</button>
+          <button data-coat="wrap">Wrap</button><button data-coat="jean">Utility</button>
+        </div>
+        <details id="adjust">
+          <summary>Adjust garment placement</summary>
+          <div class="sliders">
+            <label>Scale <output id="size-label">100%</output><input id="size" type="range" min="40" max="150" step="1" value="100"></label>
+            <label>Height <output id="shift-label">0%</output><input id="shift" type="range" min="-35" max="35" value="0"></label>
+          </div>
+          <label class="check"><input id="white" type="checkbox">Remove a plain white garment background</label>
+        </details>
+        <p id="notice" role="alert" hidden></p>
+        <label class="check consent" id="mock-consent"><input type="checkbox" id="consent">I have permission to use both synthetic images and agree to temporary processing on this device.</label>
+        <fieldset class="live-consent" id="live-consent" hidden>
+          <legend>Confirm for this Clothsy run only</legend>
+          <label class="check"><input type="checkbox" data-agree="adult">The person is 18 or older and consents to this try-on. I have permission to use both images.</label>
+          <label class="check"><input type="checkbox" data-agree="send">Send both images to Clothsy to create one try-on.</label>
+          <label class="check"><input type="checkbox" data-agree="credits">This run may use Clothsy credits.</label>
+          <label class="check"><input type="checkbox" data-agree="local">I understand that Clothsy uploads are available for 24 hours. Local cleanup cannot delete them. Cancel stops local waiting and cannot guarantee a refund.</label>
+          <p class="agree-note">These boxes clear after every run, retry, image change, cancel or delete.</p>
+        </fieldset>
+        <div class="run-row">
+          <button class="solid" id="run" disabled>Run fitting →</button>
+          <button id="cancel" hidden>Cancel fitting</button>
+          <label class="check test"><input type="checkbox" id="fail">Simulate a failure</label>
+        </div>
+      </section>
+      <section class="output" aria-label="Fitting result">
+        <div class="row"><h2>Preview</h2><span id="state">Ready to start</span></div>
+        <div class="stage">
+          <div class="tick"></div>
+          <div id="standby">
+            <svg viewBox="0 0 200 190" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
+              <ellipse cx="100" cy="96" rx="79" ry="82" stroke-dasharray="3 6" opacity=".45"/>
+              <path d="M90 56c-1-17 22-17 22-3 0 8-12 9-12 18l-67 32q-7 6 1 9h132q8-3 1-9L100 71"/>
+              <path d="m79 81 21 35 21-35 23 11-4 53q-40 12-80 0l-4-53Z" fill="#f1e5da"/>
+              <path d="M100 116v34m-21-69-4 19 9 1-5 6 21 18 21-18-5-6 9-1-4-19M69 127l16 3m46-3-16 3"/>
+              <path d="M161 23q0 16-13 17 13 1 13 17 0-16 13-17-13-1-13-17Z" fill="currentColor"/>
+            </svg>
+            <h3 id="standby-heading">Your pair is waiting</h3>
+            <p id="standby-copy">Confirm permission and run a fitting to see the two layers together.</p>
+          </div>
+          <img id="result" alt="Simulated local overlay of the garment and mannequin" hidden>
+          <span class="stamp" id="stamp">Simulated overlay</span>
+        </div>
+        <ol class="track" aria-label="Local job progress">
+          <li>Inputs</li><li>Create</li><li>Poll</li><li>Result</li>
+        </ol>
+        <p id="status" role="status" aria-live="polite">Nothing sent. Input previews stay in this tab until you run.</p>
+        <details id="activity"><summary>Local request history</summary><ol id="events"></ol></details>
+      </section>
+    </div>
+  </div>
+  <footer id="footer">Simulation only. No live Clothsy calls, AI inference or fit prediction. Temporary jobs expire after five minutes.</footer>
+</main>
+</body>
+</html>

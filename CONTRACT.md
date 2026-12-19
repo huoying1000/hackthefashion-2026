@@ -1,6 +1,6 @@
 # Hemline integration contract v1
 
-Open index.html directly. Load engine.js before the UI. No packages, network, uploads or storage. Use the global lexical binding Hemline in page scripts, not a property on window. CommonJS is available for local tests.
+This contract covers the comparison engine. Direct file mode uses an offline adapter. With the loopback server the comparison uses the local mannequin proxy. See README.md for the separate two-image lab. Load engine.js before the UI. Use the global lexical binding Hemline in page scripts. CommonJS is available for local tests.
 
 - Hemline.catalog contains four built-in items with id, name, color, price (fictional USD), cut and hex. No arbitrary URLs, files or human subjects.
 - Hemline.createSession(adapter, onChange) returns a controller. Read its snapshot() on mount. onChange receives a fresh snapshot after each change. Start with two distinct selections, no renders.
@@ -11,4 +11,4 @@ Open index.html directly. Load engine.js before the UI. No packages, network, up
 - clear() aborts, releases images and blanks both slots. restart() restores defaults only after deletion. No decision or image survives reload. The UI resets its guides, slider and focus independently of the engine.
 - adapter.render({item, signal, fail}) returns a Promise of {url, release()}. Adapter owns cleanup until resolution. Controller releases on replacement, deletion and stale resolution. Rejects map to a generic recoverable error without logging private details.
 
-The offline adapter creates SVG Blob URLs for dress forms. Built-in drawings remain part of the app. Release revokes temporary browser access, with no claim of physical memory erasure. This contract is internal. It describes no Clothsy endpoint or remote deletion guarantee. A future server integration requires verified documentation, consent and retention review, server-only credentials, and separate end-to-end evidence.
+The offline adapter creates SVG Blob URLs for dress forms. Release revokes temporary browser access, with no claim of physical memory erasure. The server-backed comparison only accepts a catalog coat and mannequin. The separate fitting lab requires explicit server opt-in and approval per attempt for external processing. Local deletion cannot guarantee remote deletion.

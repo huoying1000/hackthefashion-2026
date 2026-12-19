@@ -2,52 +2,97 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hemline — Compare two coats</title>
+<title>Hemline — Compare two coats on one mannequin</title>
 <link rel="stylesheet" href="style.css">
 <script defer src="engine.js"></script>
 <script defer src="studio.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
-<header><div class="brand">Hemline<span>.</span></div>
-<div class="badge">Offline simulation</div><button id="delete">Delete session</button></header>
+<header>
+  <div class="brand">Hemline<span>.</span></div>
+  <div class="header-controls">
+    <a id="lab-nav" class="nav-link" href="/fitting-lab.html">Fitting lab</a>
+    <div id="mode-badge" class="badge" role="status">Offline simulation</div>
+    <button id="toggle-mode" hidden>Switch to offline</button>
+    <button id="delete">Delete session</button>
+  </div>
+</header>
 <main>
-<div id="empty" hidden>
-<p class="label">Privacy receipt</p><h1>Session deleted.</h1>
-<p id="receipt"></p>
-<p>Selections, errors and preferences cleared.</p>
-<p>Offline simulation · No Clothsy API call. No photos or data were sent.</p>
-<p>Built-in drawings remain available.</p>
-<button class="solid" id="restart">Start a new pair</button></div>
-<div id="work">
-<section class="intro">
-<div><h1>Which coat stays?</h1><p>Same dress form, same scale. Compare the cut and the cost.</p></div>
-<div id="views" role="group" aria-label="View mode">
-<button data-mode="both">Side by side</button><button data-mode="slide">Slider</button><button data-mode="a">A only</button><button data-mode="b">B only</button>
-</div></section>
-<div class="desk">
-<section aria-label="Coat comparison" id="canvas">
-<div id="tools"><button id="swap">Swap A ↔ B</button><button id="guide" aria-pressed="false">Hem guides</button><span id="hem-note" role="status"></span></div>
-<div id="stage"></div>
-<div id="scrub" hidden><label for="divider">A</label><input type="range" id="divider" min="0" max="100" value="50" aria-label="Share of option A"><span>B</span></div>
-<div id="summary"></div>
-</section>
-<aside>
-<div class="line"><h2>Coat rack</h2><small>Sample USD</small></div>
-<p>Pick A or B to replace one coat.</p>
-<div id="rack"></div>
-<div id="decision"></div>
-</aside>
-</div>
-<footer><span>Original illustrations · No photos or size predictions · No Clothsy API call</span>
-<div id="faults" role="group" aria-label="Simulate a failed preview">
-<span>Simulate failure</span>
-<button id="fail-a" data-fault="0" aria-label="Simulate A failure">A</button>
-<button id="fail" data-fault="1" aria-label="Simulate B failure">B</button>
-<button id="fail-both" data-fault="01" aria-label="Simulate both failures">Both</button></div></footer>
-</div>
-<div id="notice" class="sr" role="status"></div>
+  <div id="empty" hidden>
+    <p class="eyebrow">Privacy receipt</p>
+    <h1>Session cleared.</h1>
+    <p id="receipt"></p>
+    <p>Selections, errors, and decision reasons removed from this tab.</p>
+    <p id="empty-scope">Synthetic mannequin simulation · No Clothsy live API call. No personal photos uploaded.</p>
+    <button class="solid" id="restart">Start a new pair</button>
+  </div>
+
+  <div id="work">
+    <section id="lab-entry" class="lab-entry" aria-labelledby="lab-title">
+      <div class="lab-art" aria-hidden="true"><i></i><i></i></div>
+      <div class="lab-copy">
+        <p class="eyebrow">New · Fitting lab</p>
+        <h2 id="lab-title">Layer a garment image on a model image</h2>
+        <p>Pick two synthetic images, align the outlines, then preview the fitting. Clear everything in one step.</p>
+        <p id="lab-hint" class="lab-hint" hidden>Fitting lab needs the local server. In a terminal run <code>node project/server.js</code>, then open <code>http://127.0.0.1:3000/fitting-lab.html</code>.</p>
+      </div>
+      <a id="lab-link" class="lab-cta" href="/fitting-lab.html">Open Fitting lab <span aria-hidden="true">→</span></a>
+    </section>
+
+    <section class="intro">
+      <div>
+        <h1>Which coat stays?</h1>
+        <p>Same synthetic mannequin, same pattern scale. Compare hemline length, cut, and cost side by side.</p>
+      </div>
+      <div id="views" role="group" aria-label="View mode">
+        <button data-mode="both">Side by side</button>
+        <button data-mode="slide">Slider</button>
+        <button data-mode="a">A only</button>
+        <button data-mode="b">B only</button>
+      </div>
+    </section>
+
+    <div class="desk">
+      <section aria-label="Coat comparison" id="canvas">
+        <div id="tools">
+          <button id="swap">Swap A ↔ B</button>
+          <button id="guide" aria-pressed="false">Hem guides</button>
+          <span id="hem-note" role="status"></span>
+        </div>
+        <div id="stage"></div>
+        <div id="scrub" hidden>
+          <label for="divider">A</label>
+          <input type="range" id="divider" min="0" max="100" value="50" aria-label="Share of option A">
+          <span>B</span>
+        </div>
+        <div id="summary"></div>
+      </section>
+
+      <aside>
+        <div class="line">
+          <h2>Coat rack</h2>
+          <small>Sample USD</small>
+        </div>
+        <p class="aside-note">Assign A or B to compare silhouette and hemline drop.</p>
+        <div id="rack"></div>
+        <div id="decision"></div>
+      </aside>
+    </div>
+
+    <footer>
+      <span id="footer-scope">Synthetic mannequin simulation · No photos, uploads, or live Clothsy API call</span>
+      <div id="faults" role="group" aria-label="Simulate a failed preview">
+        <span>Simulate failure</span>
+        <button id="fail-a" data-fault="0" aria-label="Simulate A failure">A</button>
+        <button id="fail" data-fault="1" aria-label="Simulate B failure">B</button>
+        <button id="fail-both" data-fault="01" aria-label="Simulate both failures">Both</button>
+      </div>
+    </footer>
+  </div>
+  <div id="notice" class="sr" role="status"></div>
 </main>
-</body></html>
+</body>
+</html>
