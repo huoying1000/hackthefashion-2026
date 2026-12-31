@@ -41,14 +41,15 @@ async function serveFile(res, name, head) {
   send(res, 200, TYPES[path.extname(name)]+'; charset=utf-8', await fs.readFile(file), head);
 }
 
-function readInput(req, signal, png = false) {
-  const limit=png ? 2000000 : BODY_LIMIT;
+function readInput(req, signal, image = false) {
+  const jpeg=image==='jpeg';
+  const limit=jpeg ? MAX_UPLOAD : image ? 2000000 : BODY_LIMIT;
   const tooLarge = () => new PreviewError(413, 'Request exceeds '+limit+' bytes.');
   const length=Number(req.headers['content-length']);
   if (length > limit) {
     // Drain a bounded rejected layer without retaining it. Closing mid-write can
     // otherwise turn the 413 into a connection reset on a loopback client.
-    if (png && length<=MAX_UPLOAD+1) return new Promise((_,reject)=>{
+    if (image && length<=MAX_UPLOAD+1) return new Promise((_,reject)=>{
       const stop=()=>{
         signal.removeEventListener('abort',stop);
         req.off('end',stop);
@@ -60,10 +61,10 @@ function readInput(req, signal, png = false) {
     });
     throw tooLarge();
   }
-  const mime = png ? /^image\/png$/i : /^application\/json(?:\s*;\s*charset=utf-8)?$/i;
+  const mime = jpeg ? /^image\/jpeg$/i : image ? /^image\/png$/i : /^application\/json(?:\s*;\s*charset=utf-8)?$/i;
   if (!mime.test(req.headers['content-type'] || '') ||
       req.headers['content-encoding']) {
-    throw new PreviewError(415, png ? 'Send a normalized PNG layer.' : 'Send an uncompressed JSON request.');
+    throw new PreviewError(415, image ? 'Send a normalized image layer.' : 'Send an uncompressed JSON request.');
   }
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -82,7 +83,7 @@ function readInput(req, signal, png = false) {
       chunks.push(part);
     }
     function end() {
-      if (png) return finish(null,Buffer.concat(chunks));
+      if (image) return finish(null,Buffer.concat(chunks));
       let input;
       try { input = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))); }
       catch { return finish(new PreviewError(400, 'Invalid JSON.')); }
@@ -95,13 +96,13 @@ function readInput(req, signal, png = false) {
 }
 
 function createServer({ mode = 'mock', ttlMs = 300000, timeoutMs = mode === 'mock' ? 5000 : 95000,
-                        enableClothsy = false, standalone = false, transportOptions = {},
+                        enableClothsy = false, standalone = false, transportOptions = {}, now = Date.now,
                         renderMock = mockPreview } = {}) {
   if (!['mock','clothsy'].includes(mode)) throw new Error('Choose mock or clothsy mode.');
   const render = mode === 'mock' ? renderMock : clothsyPreview;
   const images = createStore(ttlMs);
-  const live = enableClothsy === true ? () => createTransport({...transportOptions, standalone}) : null;
-  const lab = fittingLab({readInput,send,reply,ttlMs,live});
+  const live = enableClothsy === true ? onDispatch => createTransport({...transportOptions, standalone,onDispatch}) : null;
+  const lab = fittingLab({readInput,send,reply,ttlMs,live,now});
   const pending = new Set();
 
   async function create(req, res) {

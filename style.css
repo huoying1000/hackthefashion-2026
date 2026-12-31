@@ -146,6 +146,9 @@ aside{padding-top:2px}
 #rack{margin:10px 0 18px;border-top:1px solid var(--line)}
 .row{display:grid;grid-template-columns:36px 1fr 36px 36px;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:11px 0}
 .row button{width:36px;height:36px;padding:0;border:1px solid #c3b7af;background:var(--surface)}
+.row button[aria-pressed=true],.row button[aria-pressed=true]:hover{background:var(--wine);border-color:var(--wine);color:#fff}
+.row button[data-index="1"][aria-pressed=true],.row button[data-index="1"][aria-pressed=true]:hover{background:var(--teal);border-color:var(--teal);color:#fff}
+.keep[data-keep="1"][aria-pressed=true],.keep[data-keep="1"][aria-pressed=true]:hover{background:var(--teal);border-color:var(--teal);color:#fff}
 .row button[aria-pressed=true]{background:var(--wine);border-color:var(--wine);color:#fff}
 .swatch{width:32px;height:38px;border-radius:5px 12px 5px 5px;background-image:repeating-linear-gradient(130deg,#ffffff1c 0 1px,transparent 1px 3px);border:1px solid rgba(0,0,0,.1)}
 .trench{background-color:#b78652}.wrap{background-color:#365549}.box{background-color:#742b3e}.jean{background-color:#3b5873}

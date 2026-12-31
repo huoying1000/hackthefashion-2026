@@ -1,54 +1,71 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const local = location.protocol === 'http:' && location.hostname === '127.0.0.1';
-const roles = ['model','garment'];
-const layers = {model:null,garment:null};
-const sequence = {model:0,garment:0};
+// One model and two garments. Side A pairs the model with "garment", side B with "garmentB".
+const roles = ['model','garment','garmentB'];
+const SIDES = ['A','B'];
+const garmentOf = side => side==='A' ? 'garment' : 'garmentB';
+const layers = {model:null,garment:null,garmentB:null};
+const sequence = {model:0,garment:0,garmentB:0};
 const loading = new Set();
 const pendingDeletes = new Set();
 const deleting = new Map();
 const base = '/api/fitting';
 const width=560, height=820;
-let current=null;
-let resultUrl=null;
+const blank = () => ({job:null,phase:'idle',step:-1,url:null,head:'',copy:'',pill:'Idle'});
+const sides = {A:blank(),B:blank()};
+let view='both';
 let active=true;
 let live=false;
 let enabled=false;
 let externalAttempted=false;
+let liveAttempts=0;
+let garmentNumber=0;
+let kept=null,reason='',decisionTime='',revision=0;
+const comparable=()=>SIDES.every(side=>sides[side].phase==='ready') && !loading.size;
+function countDispatch(response,job) {
+  if (!job.live || job.counted || response.headers.get('X-Hemline-Tryon-Sent')!=='1') return;
+  job.counted=true;
+  const count=++liveAttempts;
+  $('usage').textContent=count+' live try-on'+(count===1?'':'s')+' sent this page';
+}
 const agreements=[...document.querySelectorAll('[data-agree]')];
 const remote=$('mode-live').querySelector('input');
 const simulation=$('mode-mock').querySelector('input');
 const intro=document.querySelector('.title p');
 const original={intro:intro.textContent,footer:$('footer').textContent,hint:$('hint').cloneNode(true)};
-const runLabel=()=>live?'Send to Clothsy →':'Run fitting →';
+const panel = side => document.querySelector('.side[data-side="'+side+'"]');
+const busy = () => SIDES.some(side=>sides[side].job?.busy);
 const approved=()=>live ? enabled && agreements.every(el=>el.checked) : $('consent').checked;
+const prepared=(list=SIDES)=>!loading.size && ['model',...list.map(garmentOf)].every(role=>layers[role] && (!live || !layers[role].sample));
 function forgetConsent() {
   $('consent').checked=false;
   for (const el of agreements) el.checked=false;
 }
 function switchMode(useLive) {
-  if (!active || current?.busy || (useLive && !enabled)) return;
+  if (!active || busy() || (useLive && !enabled)) return;
   live=useLive;
   document.body.classList.toggle('live',live);
   simulation.checked=!live;
   remote.checked=live;
+  retireAll('mode changed');
   roles.forEach(role=>{sequence[role]++;release(role);});
   loading.clear();
-  $('activity').open=$('adjust').open=false;
-  $('fail').checked=$('white').checked=false;
+  $('activity').open=$('adjust').open=$('reuse').open=false;
+  $('reuse').hidden=!live;
+  $('fail').value='';
+  $('white').checked=false;
   notice();
-  for (const el of document.querySelectorAll('.rack,#samples,#adjust,.test,#mock-consent')) el.hidden=live;
+  for (const el of document.querySelectorAll('#racks,#samples,#adjust,.test,#mock-consent')) el.hidden=live;
   $('live-consent').hidden=!live;
-  $('badge').textContent=live?'Clothsy · External':'Local simulation';
-  $('stamp').textContent=live?'Clothsy · AI preview':'Simulated overlay';
-  $('result').alt=live?'AI try-on returned by Clothsy':'Simulated local overlay of the garment and mannequin';
-  intro.textContent=live?'Choose two files. Review the exact previews before sending them to Clothsy.':original.intro;
-  if (live) $('hint').textContent='Authorized adult and garment only. No mannequins. PNG or JPEG · 4 MB each · 128–4096 px per side · up to 12 MP. Sent as 560 × 820 PNGs.';
+  $('badge').textContent=live?'Live Clothsy · External':'Simulated · Local only';
+  $('stamp').textContent=live?'Live Clothsy · AI preview':'Simulated overlay';
+  intro.textContent=live?'Choose one person image and two garment files. Review them before sending anything to Clothsy.':original.intro;
+  if (live) $('hint').textContent='Authorized adult and garments only. No mannequins. PNG or JPEG · 4 MB each · 128–4096 px per side · up to 12 MP. Sent as JPEGs up to 1600 px.';
   else $('hint').replaceChildren(...original.hint.cloneNode(true).childNodes);
   $('footer').textContent=live?'Clothsy processes images externally. Local jobs expire after five minutes. A generated preview cannot predict fit.':original.footer;
-  $('mode-status').textContent=live?'External mode selected. Choose two new files.':'Local simulation selected.';
-  resetResult();
-  controls();
+  $('mode-status').textContent=live?'External mode selected. Choose three new files.':'Local simulation selected.';
+  resetAll();
   if (!live) samples();
 }
 async function configure() {
@@ -69,74 +86,246 @@ function log(message) {
   line.textContent=message;
   $('events').append(line);
 }
-function availability(role,expiresAt,simulated) {
+function availability(side,role,expiresAt,simulated) {
   const until=new Date(expiresAt).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
-  log((simulated?'Simulated ':'Clothsy ')+'POST images · 201 · '+role+' · 24h availability ends '+until+' (local time)');
+  log(side+' · '+(simulated?'Simulated ':'Clothsy ')+'POST images · 201 · '+role+' · 24h availability ends '+until+' (local time)');
 }
-function stage(index,title,text) {
-  $('state').textContent=title;
-  $('status').textContent=text;
+function coatName(role) {
+  return layers[role]?.label || (role==='garment'?'Garment A':'Garment B');
+}
+
+function clearReceipt() {
+  revision++;
+  $('manual').hidden=true;
+  $('manual').value='';
+  $('copy-status').textContent='';
+}
+function resetDecision() {
+  kept=null;
+  reason=decisionTime='';
+  $('lines').checked=false;
+  $('height').value=65;
+  clearReceipt();
+}
+function decision() {
+  const ready=comparable();
+  $('decision').hidden=!ready;
+  $('align').hidden=$('guide').hidden=!ready || !$('lines').checked;
+  $('guide').style.top=$('height').value+'%';
+  for (const b of document.querySelectorAll('[data-keep]')) {
+    b.setAttribute('aria-pressed',String(kept===b.dataset.keep));
+  }
+  for (const b of document.querySelectorAll('[data-reason]')) {
+    b.disabled=!kept;
+    b.setAttribute('aria-pressed',String(reason===b.textContent));
+  }
+  $('choice').textContent=kept?'Keep '+kept+' · '+coatName(garmentOf(kept))+' · '+(reason||'Pick a reason'):
+    'Choose a garment and one reason. Only plain text is copied.';
+  $('copy').disabled=!ready || !kept || !reason;
+}
+function changeDecision() {
+  clearReceipt();
+  decisionTime=new Date().toISOString();
+  decision();
+}
+function showInput(role) {
+  const layer=layers[role],preview=$(role).querySelector('img');
+  preview.src=layer.url;
+  preview.hidden=false;
+  preview.alt=(role==='model'?'Model':role==='garment'?'Garment A':'Garment B')+' · '+layer.name;
+  $(role).querySelector('.placeholder').hidden=true;
+  $(role+'-info').textContent=layer.label===layer.name?layer.name:layer.label+' · '+layer.name;
+}
+function swap() {
+  if (!comparable() || busy()) return;
+  [sides.A,sides.B]=[sides.B,sides.A];
+  [layers.garment,layers.garmentB]=[layers.garmentB,layers.garment];
+  for (const side of SIDES) {
+    sides[side].job.side=side;
+    showInput(garmentOf(side));
+  }
+  if (kept) kept=kept==='A'?'B':'A';
+  clearReceipt();
+  forgetConsent();
+  paint();
+  $('status').textContent='Swapped. A: '+coatName('garment')+' · B: '+coatName('garmentB')+'. No new requests.';
+}
+async function copyDecision() {
+  if (!comparable() || !kept || !reason) return;
+  const other=kept==='A'?'B':'A';
+  const text=['Hemline · Decision Receipt','Kept: '+kept+' · '+coatName(garmentOf(kept)),
+    'Compared: '+other+' · '+coatName(garmentOf(other)),'Reason: '+reason,
+    'Mode: '+(live?'Live Clothsy':'Local simulation')+
+      (sides.A.saved?' + saved A':sides.B.saved?' + saved B':''),'Decided: '+decisionTime].join('\n');
+  const version=revision;
+  $('manual').value=text;
+  $('manual').hidden=false;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (version===revision) $('copy-status').textContent='Copied. Text only, no photos or file details.';
+  } catch {
+    if (version!==revision) return;
+    $('manual').select();
+    $('copy-status').textContent='Clipboard unavailable. Copy the selected receipt manually.';
+  }
+}
+
+// Paint both sides, the shared view and the aggregate progress from `sides`.
+function paint() {
+  const restore=document.activeElement===$('cancel') ||
+    ($('decision').contains(document.activeElement) && !comparable());
+  const anything=SIDES.some(side=>sides[side].phase!=='idle' || sides[side].head);
+  $('standby').hidden=anything;
+  $('duo').hidden=!anything;
+  const ready=SIDES.every(side=>sides[side].phase==='ready');
+  if (view==='slide' && !ready) view='both';
+  $('duo').className='duo '+view;
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.setAttribute('aria-pressed',String(button.dataset.view===view));
+    button.disabled=button.dataset.view==='slide' && !ready;
+  }
+  $('scrub').hidden=view!=='slide';
+  position();
+  for (const side of SIDES) {
+    const s=sides[side], el=panel(side), img=el.querySelector('[data-img]');
+    el.className='side '+s.phase;
+    el.querySelector('[data-pill]').textContent=s.pill;
+    el.querySelector('[data-head]').textContent=s.head;
+    el.querySelector('[data-copy]').textContent=s.copy;
+    el.querySelector('[data-msg]').hidden=s.phase==='ready';
+    const retry=el.querySelector('[data-retry]');
+    retry.hidden=s.phase==='ready' || s.phase==='running' || s.replaceInput || !s.head;
+    retry.textContent=(s.phase==='failed'?'Retry ':'Run ')+side;
+    retry.disabled=!approved() || !prepared([side]);
+    if (s.url) {
+      if (img.getAttribute('src')!==s.url) img.src=s.url;
+      img.hidden=false;
+      img.alt=side+': '+coatName(garmentOf(side))+(s.saved?' · saved preview':live?' · AI preview returned by Clothsy':' · simulated overlay on the model');
+    } else {
+      img.hidden=true;
+      img.removeAttribute('src');
+    }
+    $('cap-'+side).textContent=coatName(garmentOf(side))+(s.saved?' · saved':'');
+  }
+  const running=SIDES.filter(side=>sides[side].phase==='running');
+  const failed=SIDES.filter(side=>sides[side].phase==='failed');
+  const steps=SIDES.filter(side=>sides[side].phase!=='idle').map(side=>sides[side].step);
+  const index=steps.length?Math.min(...steps):-1;
   document.querySelectorAll('.track li').forEach((li,i)=>{
     li.className=i<index?'done':i===index?'active':'';
     if (index===i) li.setAttribute('aria-current','step');
     else li.removeAttribute('aria-current');
   });
+  $('state').textContent=running.length?'In progress':ready?'Both ready':failed.length?failed.join(' & ')+' failed':
+    SIDES.some(side=>sides[side].phase==='ready')?'One side ready':'Ready to start';
+  $('status').textContent=anything
+    ? SIDES.map(side=>side+': '+sides[side].pill).join(' · ')+(ready?' · Switch views without new requests.':'')
+    : (live?'Nothing sent. Files stay in this tab until you confirm.':'Nothing sent. Input previews stay in this tab until you run.');
+  decision();
+  controls();
+  if (restore && !busy() && active) {
+    const retry=[...document.querySelectorAll('[data-retry]')].find(b=>!b.hidden&&!b.disabled&&b.getClientRects().length);
+    (ready ? $('swap') : retry || $('compare')).focus({preventScroll:true});
+  }
 }
-function placeholder(head='Your pair is waiting',text='Confirm permission and run a fitting to see the two layers together.') {
-  $('standby-heading').textContent=head;
-  $('standby-copy').textContent=text;
-  $('standby').hidden=false;
-  $('result').hidden=true;
-  $('result').removeAttribute('src');
-  if (resultUrl) URL.revokeObjectURL(resultUrl);
-  resultUrl=null;
+function position() {
+  const x=$('divider').value;
+  panel('A').style.clipPath=view==='slide'?'inset(0 '+(100-x)+'% 0 0)':'';
+  $('split').style.left=x+'%';
+}
+function setSide(side,patch) {
+  Object.assign(sides[side],patch);
+  paint();
 }
 function controls() {
-  const busy=Boolean(current?.busy);
-  const prepared=!loading.size && roles.every(role=>layers[role] && (!live || !layers[role].sample));
-  simulation.disabled=busy;
-  remote.disabled=busy || !enabled;
-  for (const el of document.querySelectorAll('.choose,[data-coat],#samples,#size,#shift,#white,#fail')) {
-    el.disabled=busy;
+  const working=busy();
+  simulation.disabled=working;
+  remote.disabled=working || !enabled;
+  for (const el of document.querySelectorAll('#samples,#size,#shift,#white,#fail')) el.disabled=working;
+  for (const el of document.querySelectorAll('.choose,[data-coat]')) el.disabled=false;
+  const idle=SIDES.filter(side=>!sides[side].job?.busy);
+  const ready=prepared();
+  const canReuse=live && ready && !working && SIDES.every(side=>!sides[side].job);
+  for (const button of document.querySelectorAll('[data-reuse]')) button.disabled=!canReuse;
+  if (!canReuse) {
+    $('reuse').open=false;
+    $('saved').onchange=null;
+    $('saved').value='';
   }
-  $('consent').disabled=live || busy || !prepared;
-  for (const el of agreements) el.disabled=!live || busy || !prepared;
-  $('run').disabled=busy || !prepared || !approved();
-  $('run').hidden=busy;
-  $('cancel').hidden=!busy;
+  $('consent').disabled=live || !ready;
+  const targets=runTargets();
+  for (const el of agreements) el.disabled=!live || !ready || working || !targets.length;
+  $('run').disabled=!targets.length || !prepared(targets) || !approved();
+  $('run').hidden=!idle.length || live && working;
+  $('run').textContent=live
+    ? (!targets.length?'Change a file for another fitting':targets.length===1?'Send '+targets[0]+' to Clothsy →':'Send A and B to Clothsy →')
+    : targets.length===1?'Run '+targets[0]+' →':SIDES.some(side=>sides[side].phase!=='idle')?'Run both again →':'Run both fittings →';
+  $('cancel').hidden=!working;
+  $('cancel').textContent=SIDES.filter(side=>sides[side].job?.busy).length===2?'Cancel both':'Cancel '+SIDES.find(side=>sides[side].job?.busy);
   for (const button of document.querySelectorAll('[data-coat]')) {
-    button.setAttribute('aria-pressed',String(layers.garment?.sample===button.dataset.coat));
+    const mine=layers[garmentOf(button.dataset.side)], other=layers[garmentOf(button.dataset.side==='A'?'B':'A')];
+    button.setAttribute('aria-pressed',String(mine?.sample===button.dataset.coat));
+    if (other?.sample===button.dataset.coat) button.disabled=true;
+  }
+  for (const side of SIDES) {
+    const retry=panel(side).querySelector('[data-retry]');
+    retry.disabled=!approved() || !prepared([side]) || live && working;
   }
 }
-function removeSession(id) {
+// Sides that the main button would run: idle or failed ones, or both when both are done.
+function runTargets() {
+  const open=SIDES.filter(side=>!sides[side].job?.busy);
+  const pending=open.filter(side=>sides[side].phase!=='ready' && !sides[side].replaceInput);
+  return pending.length ? pending : !live && open.length===2 ? SIDES : [];
+}
+function removeSession(job) {
+  const {id}=job;
   if (!id) return Promise.resolve(true);
   if (deleting.has(id)) return deleting.get(id);
-  pendingDeletes.add(id);
+  pendingDeletes.add(job);
   const attempt=fetch(base+'/'+id,{method:'DELETE',mode:'same-origin',redirect:'error',
     credentials:'omit',keepalive:true,signal:AbortSignal.timeout(4000)})
     .then(response=>{
-      if (response.status===204) pendingDeletes.delete(id);
+      countDispatch(response,job);
+      if (response.status===204) pendingDeletes.delete(job);
       return response.status===204;
     }).catch(()=>false).finally(()=>deleting.delete(id));
   deleting.set(id,attempt);
   return attempt;
 }
-function retire() {
-  const job=current;
-  current=null;
-  if (!job) return;
-  clearTimeout(job.expire);
-  job.controller.abort();
-  removeSession(job.id);
+// Abort one side's job, delete its local session and release its image. A later
+// response from the aborted job fails the `sides[side].job===job` check and is dropped.
+function retire(side,why='') {
+  resetDecision();
+  const s=sides[side], job=s.job;
+  if (job) {
+    clearTimeout(job.expire);
+    if (job.busy && why) log(side+' · earlier request discarded · '+why+(job.live?' · Clothsy may still finish it':''));
+    job.controller.abort();
+    removeSession(job);
+  }
+  if (s.url) URL.revokeObjectURL(s.url);
+  sides[side]=blank();
 }
-function resetResult() {
-  retire();
-  placeholder();
+function retireAll(why='') { SIDES.forEach(side=>retire(side,why)); }
+function resetAll() {
+  retireAll();
   $('events').replaceChildren();
-  $('run').textContent=runLabel();
   forgetConsent();
-  if (live) placeholder('Review both images','Nothing is sent until you confirm and select Send to Clothsy.');
-  stage(-1,'Ready to start','Nothing sent. Input previews stay in this tab until you run.');
+  view='both';
+  $('divider').value=50;
+  paint();
+}
+// A changed input invalidates only the sides that used it, then asks for consent again.
+function invalidate(role) {
+  const affected=role==='model'?SIDES:[role==='garment'?'A':'B'];
+  for (const side of affected) {
+    const had=sides[side].phase!=='idle';
+    retire(side,role==='model'?'model changed':'garment changed');
+    if (had) Object.assign(sides[side],{head:'Selection changed',copy:'Confirm and run '+side+' for the new pairing.',pill:'Changed'});
+  }
+  forgetConsent();
+  paint();
 }
 function release(role) {
   const layer=layers[role];
@@ -151,7 +340,7 @@ function release(role) {
   area.querySelector('img').removeAttribute('src');
   area.querySelector('img').hidden=true;
   area.querySelector('.placeholder').hidden=false;
-  $(role+'-info').textContent='No image';
+  $(role+'-info').textContent='';
 }
 
 // Inspect headers before decoding large files. The browser decoder remains the
@@ -183,10 +372,26 @@ async function dimensions(file) {
 }
 function raster(role,image,sample) {
   const canvas=document.createElement('canvas');
+  if (live) {
+    // Keep the photo's framing. The simulation canvas adds transparent margins
+    // and discards detail, both undesirable for a provider input.
+    const ratio=Math.min(1,1600/Math.max(image.width,image.height));
+    canvas.width=Math.round(image.width*ratio);
+    canvas.height=Math.round(image.height*ratio);
+    if (Math.min(canvas.width,canvas.height)<128) throw new Error('Choose a less extreme aspect ratio.');
+    const ctx=canvas.getContext('2d',{alpha:false});
+    ctx.fillStyle='white';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>{
+      if (blob?.type==='image/jpeg' && blob.size<=4000000) resolve(blob);
+      else reject(new Error('Choose a smaller image for Clothsy.'));
+    },'image/jpeg',0.94));
+  }
   canvas.width=width;
   canvas.height=height;
   const ctx=canvas.getContext('2d');
-  const garment=role==='garment' && !live;
+  const garment=role!=='model' && !live;
   const scale=garment ? Number($('size').value)/100 : 1;
   const offset=garment ? Number($('shift').value)/100 : 0;
   const w=image.naturalWidth||image.width,h=image.naturalHeight||image.height;
@@ -206,10 +411,10 @@ function raster(role,image,sample) {
   },'image/png'));
 }
 async function updateLayer(role,file=null,sample='') {
-  if (!active || current?.busy || (live && sample)) return;
+  if (!active || (live && sample)) return;
   const ticket=++sequence[role];
   const latest=()=>active && ticket===sequence[role];
-  resetResult();
+  invalidate(role);
   notice();
   loading.add(role);
   controls();
@@ -228,94 +433,107 @@ async function updateLayer(role,file=null,sample='') {
       image=await createImageBitmap(file);
     }
     if (!latest()) return;
-    if (role==='garment') {
-      $('size').value=100;
-      $('shift').value=0;
-      $('white').checked=file?.type==='image/jpeg';
-      labels();
-    }
+    if (role!=='model' && file?.type==='image/jpeg') $('white').checked=true;
     const blob=await raster(role,image,sample);
     if (!latest()) return;
     release(role);
-    layers[role]={image,sample,blob,url:URL.createObjectURL(blob)};
-    const preview=$(role).querySelector('img');
-    preview.src=layers[role].url;
-    preview.hidden=false;
-    preview.alt=role+' · '+name;
-    $(role).querySelector('.placeholder').hidden=true;
-    $(role+'-info').textContent=name;
+    const label=sample || role==='model'?name:'Garment '+(++garmentNumber);
+    layers[role]={image,sample,blob,url:URL.createObjectURL(blob),name,label};
+    showInput(role);
   } catch (e) {
     if (latest()) {
       release(role);
-      notice((role==='model'?'Model: ':'Garment: ')+(e instanceof DOMException?'This image could not be decoded. Choose another.':e.message));
+      notice((role==='model'?'Model: ':role==='garment'?'Garment A: ':'Garment B: ')+(e instanceof DOMException?'This image could not be decoded. Choose another.':e.message));
     }
   } finally {
     if (image && layers[role]?.image!==image) image.close?.();
-    if (latest()) { loading.delete(role);controls(); }
+    if (latest()) { loading.delete(role);paint(); }
   }
 }
 function labels() {
   $('size-label').textContent=$('size').value+'%';
   $('shift-label').textContent=$('shift').value+'%';
 }
+// Placement applies to both garments so A and B stay comparable.
 async function adjust() {
   if (live) return;
   labels();
-  const layer=layers.garment;
-  if (!layer || current?.busy || (loading.has('garment') && !layer.adjusting)) return;
-  resetResult();
-  const ticket=++sequence.garment;
-  loading.add('garment');
-  layer.adjusting=true;
-  controls();
-  try {
-    const blob=await raster('garment',layer.image,layer.sample);
-    if (ticket!==sequence.garment) return;
-    URL.revokeObjectURL(layer.url);
-    layer.blob=blob;
-    layer.url=URL.createObjectURL(blob);
-    $('garment').querySelector('img').src=layer.url;
-  } catch { if (ticket===sequence.garment) notice('Could not adjust this layer.'); }
-  finally {
-    if (ticket===sequence.garment) { layer.adjusting=false;loading.delete('garment');controls(); }
+  if (busy()) return;
+  for (const role of ['garment','garmentB']) {
+    const layer=layers[role];
+    if (!layer || (loading.has(role) && !layer.adjusting)) continue;
+    invalidate(role);
+    const ticket=++sequence[role];
+    loading.add(role);
+    layer.adjusting=true;
+    controls();
+    try {
+      const blob=await raster(role,layer.image,layer.sample);
+      if (ticket!==sequence[role]) continue;
+      URL.revokeObjectURL(layer.url);
+      layer.blob=blob;
+      layer.url=URL.createObjectURL(blob);
+      $(role).querySelector('img').src=layer.url;
+    } catch { if (ticket===sequence[role]) notice('Could not adjust this layer.'); }
+    finally {
+      if (ticket===sequence[role]) { layer.adjusting=false;loading.delete(role);paint(); }
+    }
   }
 }
 
+function recovery(status,detail) {
+  if (status===404) return 'Preview expired. Start a new fitting.';
+  if (status===429) return /space is full/i.test(detail)?'429 · Clear unused fittings or wait for expiry.':'429 · Rate limited. Wait before retrying.';
+  if (status===502) return '502 · No usable result. Check the images before retrying.';
+  if (status===503) return '503 · Service unavailable. Check access or switch to simulation.';
+  if (status===504) return '504 · Timed out. Check usage before retrying.';
+  return detail || 'Local request failed. Retry.';
+}
 async function request(path,job,init={},image=false) {
   if (!local || !path.startsWith(base+'/') && path!==base) throw new Error('Local service required.');
   const response=await fetch(path,{...init,mode:'same-origin',redirect:'error',credentials:'omit',
     signal:AbortSignal.any([job.controller.signal,AbortSignal.timeout(job.live ? (init.method==='POST'?60000:25000) : 10000)])});
+  countDispatch(response,job);
   if (!response.ok) {
     const body=await response.json().catch(()=>({}));
-    throw new Error(body.error||'Local request failed. Retry.');
+    throw Object.assign(new Error(recovery(response.status,body.error)),{status:response.status});
   }
   return image ? response.blob() : response.json();
 }
-function pause(signal) {
+function pause(signal,ms) {
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
-    const id=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve();},live?2500:2000);
+    const id=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve();},ms);
     function stop() {clearTimeout(id);reject(signal.reason);}
     signal.addEventListener('abort',stop,{once:true});
   });
 }
-async function run() {
-  if (!local || !active || current?.busy || !approved() || loading.size ||
-      !roles.every(role=>layers[role] && (!live || !layers[role].sample))) return;
-  retire();
-  const job={controller:new AbortController(),busy:true,id:null,live};
+
+// Start the requested sides. Consent covers this one click; Clothsy consent is used up immediately.
+function run(targets=runTargets()) {
+  if (!local || !active || !approved() || !targets.length || !prepared(targets) ||
+      (live && (busy() || targets.some(side=>sides[side].phase==='ready' || sides[side].replaceInput))) ||
+      targets.some(side=>sides[side].job?.busy)) return;
+  const fail=$('fail').value;
+  $('fail').value='';
   if (live) forgetConsent();
-  current=job;
-  const check=()=>job.controller.signal.throwIfAborted();
-  const fail=$('fail').checked;
-  $('fail').checked=false;
   notice();
-  placeholder('Preparing both layers','The images are processed on this computer.');
-  $('events').replaceChildren();
-  stage(0,'Preparing','Sending the two prepared layers to the loopback service.');
-  controls();
-  $('cancel').focus({preventScroll:true});
-  if (innerWidth<900) $('cancel').scrollIntoView({block:'start'});
+  if (targets.length===2) $('events').replaceChildren();
+  for (const side of targets) runSide(side,fail.includes(side));
+  const cancel=$('cancel');
+  if (!cancel.hidden) cancel.focus({preventScroll:true});
+  if (innerWidth<900) document.querySelector('.output').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+}
+async function runSide(side,fail) {
+  retire(side);
+  const job={side,controller:new AbortController(),busy:true,id:null,live};
+  sides[side].job=job;
+  // Snapshot the prepared inputs: later edits retire this job instead of changing what it sends.
+  const inputs={model:layers.model.blob,garment:layers[garmentOf(side)].blob};
+  const coat=coatName(garmentOf(side));
+  const mine=()=>sides[side].job===job;
+  const check=()=>{ job.controller.signal.throwIfAborted(); if (!mine()) throw new DOMException('Stale','AbortError'); };
+  setSide(side,{phase:'running',step:0,pill:'Preparing',head:'Preparing '+coat,copy:'Processed on this computer.'});
   try {
     const consent={'X-Hemline-Consent':job.live?'clothsy-once':'synthetic'};
     const localJob=await request(base,job,{method:'POST',headers:consent});
@@ -324,100 +542,93 @@ async function run() {
     check();
     const path=base+'/'+job.id;
     const body={consent:true};
-    for (const role of roles) {
+    for (const role of ['model','garment']) {
       const headers={'X-Input':role};
       if (job.live) headers['X-Input-Source']='file';
-      const image=await request(path+'/images',job,{method:'POST',headers,body:layers[role].blob});
+      const image=await request(path+'/images',job,{method:'POST',headers,body:inputs[role]});
       check();
       body[role==='model'?'personImageId':'garmentImageId']=image.id;
-      if (job.live) log(role+' staged locally');
-      else availability(role,image.expiresAt,true);
+      if (job.live) log(side+' · '+role+' staged locally');
+      else availability(side,role,image.expiresAt,true);
     }
-    stage(1,'Creating',job.live?'Sending both images to Clothsy for one try-on.':'Both images accepted. Starting one simulated fitting.');
-    if (job.live) {
-      externalAttempted=true;
-      placeholder('Sending to Clothsy','Stopping here cannot recall images that have already been sent.');
-    }
+    setSide(side,{step:1,pill:'Creating',head:job.live?'Sending '+side+' to Clothsy':'Creating '+side,
+      copy:job.live?'Stopping cannot recall images already sent.':'One simulated try-on for '+coat+'.'});
+    if (job.live) externalAttempted=true;
     const created=await request(path+'/tryons',job,{method:'POST',headers:{
       'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID(),
       ...(job.live?consent:{'X-Simulate-Failure':fail?'once':'off'})},body:JSON.stringify(body)});
     check();
-    if (job.live) for (const role of roles) availability(role,created.uploadExpiresAt[role],false);
-    log('POST tryons · 202 · pending');
-    if (job.live) placeholder('Waiting for Clothsy','You can stop waiting locally. Clothsy may still finish the job.');
-    else placeholder('Fitting the layers…','No external connection. You can cancel at any time.');
-    stage(2,'In progress',job.live?'Clothsy accepted the job. Checking every 2.5 seconds.':'Job created. Checking its status every two seconds.');
-    for (let i=1;i<=(job.live?36:8);i++) {
-      await pause(job.controller.signal);
+    if (job.live) for (const role of ['model','garment']) availability(side,role,created.uploadExpiresAt[role],false);
+    log(side+' · POST tryons · 202 · pending');
+    const limit=job.live?36:8, every=job.live?2500:2000;
+    for (let i=1;i<=limit;i++) {
+      setSide(side,{step:2,pill:'Poll '+i,head:job.live?'Waiting for Clothsy':'Fitting '+coat+'…',
+        copy:job.live?'Clothsy may still finish if you stop.':'Checking every '+every/1000+' seconds.'});
+      await pause(job.controller.signal,every);
+      check();
       const poll=await request(created.pollUrl,job);
       check();
-      log('GET tryons · poll '+i+' · '+poll.status);
-      if (poll.status==='failed') throw new Error(poll.message);
-      if (poll.status==='pending') {
-        stage(2,'In progress','Poll '+i+(job.live?' · Waiting for Clothsy.':' · Still processing locally.'));
-        continue;
-      }
+      log(side+' · GET tryons · poll '+i+' · '+poll.status);
+      if (poll.status==='failed') throw new Error(recovery(poll.errorStatus,poll.message || 'Try-on failed.'));
+      if (poll.status==='pending') continue;
       if (poll.status!=='success') throw new Error('Unexpected job state.');
       const blob=await request(poll.resultUrl,job,{},true);
       check();
-      resultUrl=URL.createObjectURL(blob);
-      $('result').src=resultUrl;
-      await $('result').decode();
-      check();
-      $('result').hidden=false;
-      $('standby').hidden=true;
-      stage(4,'Complete',job.live?'Clothsy returned an AI preview. This does not predict size or fit.':'Two layers combined locally. The 24-hour upload receipts are simulated. No files left this device.');
-      log('GET result · '+blob.type+' ready');
-      $('run').textContent=job.live?runLabel():'Run again →';
+      if (!['image/png','image/jpeg','image/webp'].includes(blob.type)) throw new Error('Unexpected result format.');
+      const url=URL.createObjectURL(blob);
+      const probe=new Image();
+      probe.src=url;
+      try { await probe.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+      if (!mine() || job.controller.signal.aborted) { URL.revokeObjectURL(url); return; }
+      log(side+' · GET result · '+blob.type+' ready');
+      job.busy=false;
+      setSide(side,{phase:'ready',step:4,url,pill:job.live?'Clothsy result':'Ready',head:'',copy:''});
       job.expire=setTimeout(()=>{
-        if (current!==job) return;
-        retire();
-        placeholder('Preview expired',job.live?'Confirm a new request to try again.':'Run again to create a new local fitting.');
-        stage(-1,'Expired','Temporary server data expired. Local input previews are still available.');
-      },Math.max(0,localJob.expiresAt-Date.now()));
+        const at=job.side;
+        if (sides[at].job!==job) return;
+        retire(at);
+        forgetConsent();
+        setSide(at,{head:'Preview expired',copy:'Confirm again to run '+at+'.',pill:'Expired'});
+      },Math.min(2147483647,Math.max(0,(typeof localJob.expiresAt==='number'?localJob.expiresAt:Date.parse(localJob.expiresAt))-Date.now()||0)));
       return;
     }
     throw new Error('Fitting timed out. Please retry.');
   } catch (e) {
-    removeSession(job.id);
-    if (current!==job) return;
+    if (!mine()) return;
+    removeSession(job);
+    job.busy=false;
     const message=(e instanceof TypeError?'Local service unavailable.':e.message)+
       (job.live?' Check usage before authorizing another run.':'');
-    placeholder('Fitting interrupted','The two input previews are still here.');
-    stage(-1,'Failed',message);
-    notice(message);
-    $('run').textContent=job.live?runLabel():'Retry fitting →';
-  } finally {
-    if (current===job) {
-      job.busy=false;
-      const restore=document.activeElement===$('cancel');
-      controls();
-      if (restore) (job.live?agreements[0]:$('run')).focus({preventScroll:true});
-    }
+    log(side+' · failed · '+message);
+    const replaceInput=job.live && e.status===422;
+    setSide(side,{phase:'failed',step:-1,pill:'Failed',head:message,replaceInput,
+      copy:replaceInput?'Replace the model or garment '+side+' first.':(job.live?'Confirm again. ':'')+'Retry '+side+' on its own.'});
   }
 }
 
 function cancel() {
-  retire();
+  const running=SIDES.filter(side=>sides[side].job?.busy);
+  for (const side of running) {
+    retire(side,'cancelled');
+    Object.assign(sides[side],{head:live?'Stopped locally':'Cancelled',
+      copy:live?'Clothsy may still process the images and charge credits.':'No result will appear for '+side+'.',pill:'Cancelled'});
+  }
   if (live) forgetConsent();
-  placeholder(live?'Stopped locally':'Fitting cancelled',live?'Clothsy may still process the images and charge credits.':'Retry with these images or change either one.');
-  stage(-1,'Cancelled','No result will appear. The input previews are still in this tab.');
-  log('Cancelled · local cleanup requested');
-  $('run').textContent=live?runLabel():'Retry fitting →';
-  controls();
+  paint();
   (live?agreements[0]:$('run')).focus({preventScroll:true});
 }
 async function clearAll() {
   if (!active) return;
   active=false;
-  retire();
-  placeholder();
+  retireAll();
   roles.forEach(role=>{sequence[role]++;release(role);});
   loading.clear();
   $('events').replaceChildren();
-  $('activity').open=$('adjust').open=false;
+  $('activity').open=$('adjust').open=$('reuse').open=false;
   forgetConsent();
-  $('fail').checked=$('white').checked=false;
+  $('fail').value='';
+  $('white').checked=false;
+  paint();
   $('work').hidden=$('delete').hidden=true;
   $('empty').hidden=false;
   $('restart').disabled=true;
@@ -427,17 +638,55 @@ async function clearAll() {
   await Promise.all([...pendingDeletes].map(removeSession));
   $('empty-info').textContent=pendingDeletes.size
     ? 'This tab was cleared. Server removal could not be confirmed. Jobs expire after five minutes.'
-    : 'Input previews, temporary jobs and results cleared. The original files on your device are unchanged.';
+    : 'Local previews, temporary jobs and results cleared. The original files on your device are unchanged.';
   $('empty-info').textContent+=externalAttempted
     ? ' This cannot remove files already sent to Clothsy. Uploads have a 24-hour availability window. Expiry does not confirm deletion.'
     : ' No images were sent to Clothsy. Simulated upload times do not extend local storage.';
   $('restart').disabled=false;
 }
 function samples() {
-  $('fail').checked=false;
+  $('fail').value='';
   updateLayer('model',null,'model');
   updateLayer('garment',null,'trench');
+  updateLayer('garmentB',null,'box');
 }
+// A previous result is a local visual reference. It never enters the upload path.
+for (const button of document.querySelectorAll('[data-reuse]')) button.onclick=()=>{
+  const side=button.dataset.reuse;
+  const picker=$('saved');
+  const inputs=roles.map(role=>layers[role]);
+  const current=()=>active && !button.disabled && roles.every((role,i)=>layers[role]===inputs[i]);
+  picker.onchange=async()=>{
+    const file=picker.files[0];
+    picker.value='';
+    picker.onchange=null;
+    if (!file || !current()) return;
+    let url;
+    try {
+      await dimensions(file);
+      const img=new Image();
+      img.src=url=URL.createObjectURL(file);
+      await img.decode();
+      if (!current()) return;
+      forgetConsent();
+      notice();
+      const job={side,controller:new AbortController(),busy:false,live:false};
+      job.expire=setTimeout(()=>{
+        if (sides[job.side].job!==job) return;
+        retire(job.side);
+        forgetConsent();
+        setSide(job.side,{head:'Saved preview expired',pill:'Expired',copy:'Review the inputs before starting a new fitting.'});
+      },300000);
+      log(side+' · saved preview opened locally · no upload');
+      setSide(side,{job,saved:true,url,phase:'ready',step:4,pill:'Saved preview',head:'',copy:''});
+      url=null;
+      agreements[0].focus({preventScroll:true});
+    } catch {
+      if (current()) notice('Choose a valid JPEG or PNG preview, up to 4 MB.');
+    } finally { if (url) URL.revokeObjectURL(url); }
+  };
+  picker.click();
+};
 for (const role of roles) {
   const input=$(role).querySelector('input');
   $(role).querySelector('button').onclick=()=>input.click();
@@ -447,9 +696,25 @@ for (const role of roles) {
     if (file) updateLayer(role,file);
   };
 }
-document.querySelectorAll('[data-coat]').forEach(b=>b.onclick=()=>updateLayer('garment',null,b.dataset.coat));
+document.querySelectorAll('[data-coat]').forEach(b=>b.onclick=()=>updateLayer(garmentOf(b.dataset.side),null,b.dataset.coat));
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{ view=b.dataset.view; paint(); });
+document.querySelectorAll('[data-retry]').forEach(b=>b.onclick=()=>run([b.dataset.retry]));
+$('divider').oninput=position;
+$('swap').onclick=swap;
+$('lines').onchange=decision;
+$('height').oninput=decision;
+for (const b of document.querySelectorAll('[data-keep]')) b.onclick=()=>{
+  if (kept!==b.dataset.keep) reason='';
+  kept=b.dataset.keep;
+  changeDecision();
+};
+for (const b of document.querySelectorAll('[data-reason]')) b.onclick=()=>{
+  reason=b.textContent;
+  changeDecision();
+};
+$('copy').onclick=copyDecision;
 for (const id of ['size','shift','white']) $(id).oninput=adjust;
-$('run').onclick=run;
+$('run').onclick=()=>run();
 $('cancel').onclick=cancel;
 $('samples').onclick=samples;
 $('delete').onclick=clearAll;
@@ -460,12 +725,9 @@ $('restart').onclick=()=>{
   switchMode(false);
   $('samples').focus();
 };
-$('consent').onchange=()=>{
-  if (!$('consent').checked && current) resetResult();
-  controls();
-};
+$('consent').onchange=paint;
 window.addEventListener('pagehide',()=>{if(local) clearAll();});
-for (const el of agreements) el.onchange=controls;
+for (const el of agreements) el.onchange=paint;
 simulation.onchange=()=>switchMode(false);
 remote.onchange=()=>switchMode(true);
 if (local) { switchMode(false); configure(); }

@@ -29,9 +29,16 @@ async function readLimited(response, limit) {
 
 async function checkStatus(response, expected) {
   if (response.status === expected) return;
+  if (response.status===422) {
+    let code;
+    try { code=JSON.parse((await readLimited(response,4096)).toString()).code; } catch {}
+    const help=code==='PERSON_PHOTO_REJECTED'?'Choose a clearer photo of one adult.':
+      code==='GARMENT_REJECTED'?'Choose a different garment.':'Choose different, clear images before sending again.';
+    throw new PreviewError(422,'422 · '+help);
+  }
   await response.body?.cancel();
   if (response.status === 429) throw new PreviewError(429, 'Preview service busy. Wait before retrying.');
-  if ([400,403,413,422].includes(response.status)) {
+  if ([400,403,413].includes(response.status)) {
     throw new PreviewError(422, 'These images cannot be used for a preview.');
   }
   if ([401,402,503].includes(response.status)) throw new PreviewError(503, 'Preview service unavailable.');
@@ -46,10 +53,12 @@ async function json(response, expected) {
 }
 
 function signedImage(raw) {
+  if (typeof raw!=='string' || !raw.startsWith(ORIGIN+'/i/') || /[\\#\s]/.test(raw)) throw invalid();
   let url;
   try { url = new URL(raw); } catch { throw invalid(); }
   // Accept only the documented first-party result shape. Never follow a redirect.
-  if (url.origin !== ORIGIN || url.username || url.password || !url.pathname.startsWith('/i/')) throw invalid();
+  if (url.origin !== ORIGIN || url.username || url.password || !/^\/i\/.+/.test(url.pathname) ||
+      url.pathname!==raw.split('?')[0].slice(ORIGIN.length) || /%(?:2f|5c|00)/i.test(url.pathname)) throw invalid();
   return url.href;
 }
 
@@ -73,6 +82,7 @@ async function startTryOn(pair, { requestId, signal, send }) {
 }
 
 async function pollTryOn(id, { signal, send }) {
+  if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,256}$/.test(id)) throw invalid();
   signal.throwIfAborted();
   const options = { redirect:'error', signal, method:'GET' };
   const job = await json(await send(CREATE + '/' + id, options), 200);
@@ -126,7 +136,7 @@ async function uploadImage(bytes, role, {signal, send}) {
   return {id:data.id, expiresAt:data.expiresAt};
 }
 
-// Only the server-side lab builds this pair from two validated PNGs.
+// Only the server-side lab builds this pair from two staged image files.
 // The public comparison endpoint accepts catalog IDs and can never do so.
 async function clothsyPreview(input, context) {
   if (input.personId === 'mannequin' || input.fail) {
@@ -145,4 +155,4 @@ async function clothsyPreview(input, context) {
   return {id, uploadExpiresAt:{model:person.expiresAt,garment:garment.expiresAt}};
 }
 
-module.exports = { clothsyPreview, uploadImage, runTryOn, startTryOn, pollTryOn, CREATE, ORIGIN, UPLOAD, MAX_UPLOAD };
+module.exports = { clothsyPreview, uploadImage, runTryOn, startTryOn, pollTryOn, signedImage, CREATE, ORIGIN, UPLOAD, MAX_UPLOAD };

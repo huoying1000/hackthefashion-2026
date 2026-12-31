@@ -7,7 +7,7 @@ const path = require('node:path');
 const {createServer, HOST} = require('../server');
 const {createTransport, configPath, readServerKey} = require('../api/transport');
 const {UPLOAD, CREATE, ORIGIN, uploadImage, clothsyPreview} = require('../api/clothsy');
-const {encode,decode} = require('../api/layers');
+const {encode,decode,cleanJpeg} = require('../api/layers');
 
 // All provider calls terminate here. The only socket is the loopback HTTP client.
 // Synthetic test value generated at runtime for the in-memory provider only.
@@ -32,19 +32,19 @@ async function local(t, respond, enabled=true, key=async()=>fixture) {
     return fetch(origin+route,{method,headers:{Origin:origin,...headers},body,redirect:'error'});
   };
   const session=()=>http(base,'POST',consent);
-  async function prepare() {
+  async function prepare(jpeg) {
     const first=await session();
     assert.equal(first.status,201);
     const lab=await first.json();
     assert.equal(lab.mode,'clothsy');
     const root=base+'/'+lab.id;
     async function add(role,source='file',data=png) {
-      return http(root+'/images','POST',{'Content-Type':'image/png','X-Input':role,'X-Input-Source':source},data);
+      return http(root+'/images','POST',{'Content-Type':data===jpeg?'image/jpeg':'image/png','X-Input':role,'X-Input-Source':source},data);
     }
     assert.equal((await add('model','sample')).status,403);
     assert.equal((await add('model','file',Buffer.from('bad'))).status,422);
-    const model=await add('model');
-    const garment=await add('garment');
+    const model=await add('model','file',jpeg);
+    const garment=await add('garment','file',jpeg);
     assert.equal(model.status,201);
     assert.equal(garment.status,201);
     const pair={personImageId:(await model.json()).id,garmentImageId:(await garment.json()).id,consent:true};
@@ -54,6 +54,31 @@ async function local(t, respond, enabled=true, key=async()=>fixture) {
   }
   return {calls,http,session,prepare,reads:()=>reads};
 }
+
+test('live JPEG staging strips metadata and rejects invalid dimensions, extra streams and trailing bytes',async t=>{
+  // Structural marker fixture. Browser decoding is exercised with real image files separately.
+  const marker=(id,...bytes)=>[255,id,0,bytes.length+2,...bytes];
+  const jpeg=(size=832,scan=[22,255,0,55])=>Buffer.from([255,216,
+    ...marker(225,1,2,3),...marker(254,4,5,6),...marker(219,0,...Array(64).fill(5)),
+    ...marker(192,8,4,224,size>>8,size&255,3,1,34,0,2,17,0,3,17,0),
+    ...marker(196,0,1,...Array(16).fill(0)),...marker(218,3,1,0,2,0,3,0,0,63,0),...scan,255,217]);
+  const source=jpeg();
+  for (const bad of [jpeg(127),jpeg(1601),jpeg(832,[255,216]),source.subarray(0,-1),Buffer.concat([source,source])]) {
+    assert.throws(()=>cleanJpeg(bad),{status:422});
+  }
+  const lab=await local(t,async(url,init,n)=>n<=2?Response.json({id:'img_'+n,expiresAt},{status:201}):
+    Response.json({code:'IMAGE_REJECTED',error:'private detail'},{status:422}));
+  const {start}=await lab.prepare(source);
+  const rejected=await start();
+  assert.equal(rejected.status,422);
+  assert.equal((await rejected.json()).error,'422 · Choose different, clear images before sending again.');
+  assert.equal(lab.calls.length,3);
+  for (const request of lab.calls.slice(0,2)) {
+    const f=request.body.get('file');
+    assert.equal(f.type,'image/jpeg');
+    assert.deepEqual(Buffer.from(await f.arrayBuffer()),Buffer.concat([source.subarray(0,2),source.subarray(16)]));
+  }
+});
 
 test('configuration resolves only the intended root and uses a virtual file system',async()=>{
   const tree=path.resolve('hackthefashion');
@@ -102,6 +127,7 @@ test('two files, one approval, multipart, create once, bounded polls, private re
   assert.equal(calls.length,0);
   const created=await start();
   assert.equal(created.status,202);
+  assert.equal(created.headers.get('x-hemline-tryon-sent'),'1');
   const job=await created.json();
   assert.deepEqual(job.uploadExpiresAt,{model:expiresAt,garment:expiresAt});
   assert.doesNotMatch(JSON.stringify(job),/private|signature|https/);
@@ -143,6 +169,7 @@ test('missing credential or rejected upload consumes the attempt and never auto-
     const {start}=await lab.prepare();
     const res=await start();
     assert.equal(res.status,configured?429:503);
+    assert.equal(res.headers.has('x-hemline-tryon-sent'),false);
     assert.doesNotMatch(await res.text(),/private|fictional/);
     assert.equal((await start()).status,404);
     assert.equal(lab.calls.length,configured?1:0);
@@ -197,7 +224,11 @@ test('size and format are checked before sending either file',async()=>{
 test('fixed origin and routes reject untrusted targets before loading any key',async()=>{
   let reads=0;
   const send=createTransport({readKey:()=>{reads++;return fixture;},fetchImpl:()=>assert.fail()});
-  for (const url of ['https://invalid.invalid/i/x',ORIGIN+'/other',CREATE+'/job?x=1',CREATE+'/../bad']) {
+  const withUser=new URL('/i/a',ORIGIN);
+  withUser.username='fixture';
+  for (const url of ['https://invalid.invalid/i/x',ORIGIN+'/other',CREATE+'/job?x=1',CREATE+'/../bad',
+    ORIGIN+'/i/',ORIGIN+'/i/../i/x',ORIGIN+'/i/%2Ffoo',ORIGIN+'/i/x#ref',
+    withUser.href,ORIGIN+'.invalid/i/x']) {
     await assert.rejects(send(url,{method:'GET',signal:new AbortController().signal}),{status:502});
   }
   assert.equal(reads,0);

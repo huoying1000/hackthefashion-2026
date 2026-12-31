@@ -2,7 +2,7 @@
 const {randomUUID} = require('node:crypto');
 const {PreviewError} = require('./previews');
 const {clothsyPreview,uploadImage,startTryOn,pollTryOn,CREATE,ORIGIN,UPLOAD,MAX_UPLOAD} = require('./clothsy');
-const {encode,decode,combine} = require('./layers');
+const {encode,decode,combine,cleanJpeg} = require('./layers');
 const drawing = require('./mannequin');
 
 const palette = new Map([['trench','#b78652'],['box','#742b3e'],['wrap','#365549'],['jean','#3b5873']]);
@@ -44,7 +44,7 @@ function simulation(session, job) {
   };
 }
 
-function fittingLab({readInput,send,reply,ttlMs,live}) {
+function fittingLab({readInput,send,reply,ttlMs,live,now=Date.now}) {
   const sessions=new Map();
   function remove(id) {
     const session=sessions.get(id);
@@ -55,13 +55,28 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
     session.model=session.garment=session.job=null;
   }
   function requireActive(session) {
-    if (Date.now()>=session.expires) remove(session.id);
+    if (now()>=session.expires) remove(session.id);
     session.controller.signal.throwIfAborted();
+    session.touched=now();
   }
   function allocate() {
+    const time=now();
+    for (const s of sessions.values()) if (time>=s.expires) remove(s.id);
+    if (sessions.size>=8) {
+      // The tab owns a Blob after download. Never evict pending jobs between
+      // polls, streaming results, or a pair of inputs still being assembled.
+      const stale=[...sessions.values()].filter(s=>{
+        if (s.busy || s.readers || s.job?.polling || s.job?.status==='pending') return false;
+        const idle=time-s.touched;
+        if (s.job?.status==='success' && !s.delivered) return false;
+        return idle >= (s.delivered || s.job?.status==='failed' ? 10000 :
+          s.model || s.garment ? 60000 : 15000);
+      }).sort((a,b)=>a.touched-b.touched);
+      if (stale.length) remove(stale[0].id);
+    }
     if (sessions.size>=8) throw new PreviewError(429,'Local fitting space is full. Delete an older fitting or retry later.');
     const id=randomUUID();
-    const session={id,controller:new AbortController(),expires:Date.now()+ttlMs};
+    const session={id,controller:new AbortController(),expires:time+ttlMs,touched:time,readers:0};
     session.timer=setTimeout(()=>remove(id),ttlMs);
     session.timer.unref();
     sessions.set(id,session);
@@ -92,12 +107,13 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
     const match=/^\/api\/fitting\/([0-9a-f-]{36})(?:\/(images|tryons|result)(?:\/([0-9a-f-]{36}))?)?$/.exec(url);
     if (!match) throw missing();
     const [,id,action,token]=match;
+    const s=sessions.get(id);
+    if (s?.dispatched) res.setHeader('X-Hemline-Tryon-Sent','1');
     if (!action && method==='DELETE') {
       remove(id);
       res.writeHead(204);
       return res.end();
     }
-    const s=sessions.get(id);
     if (!s) throw missing();
     requireActive(s);
     const signal=s.controller.signal;
@@ -119,15 +135,16 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
           const role=req.headers['x-input'];
           if (role!=='model' && role!=='garment') throw new PreviewError(400,'Choose model or garment.');
           if (s[role] || s.job) throw conflict();
-          const data=await readInput(req,reading,true);
+          const jpeg=s.live && req.headers['content-type']?.toLowerCase()==='image/jpeg';
+          const data=await readInput(req,reading,jpeg?'jpeg':true);
           requireActive(s);
-          const pixels=decode(data);
-          const png=encode(pixels);
           if (s.live) {
             // This is local staging. No provider upload exists until final consent.
-            s[role]={id:'img_'+randomUUID(),png};
+            s[role]={id:'img_'+randomUUID(),bytes:jpeg?cleanJpeg(data):encode(decode(data))};
             return reply(res,201,{id:s[role].id,localExpiresAt:new Date(s.expires).toISOString()});
           }
+          const pixels=decode(data);
+          const png=encode(pixels);
           const receipt=await uploadImage(png,role==='model'?'person':'garment',{signal:reading,send:simulateUpload});
           requireActive(s);
           s[role]={...receipt,pixels};
@@ -154,14 +171,17 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
             // even if the upstream accepted a request and lost its response.
             const timeout=AbortSignal.timeout(48000);
             const sending=AbortSignal.any([signal,timeout,disconnect.signal]);
-            job.send=live();
+            job.send=live(()=>{
+              s.dispatched=true;
+              if (!res.headersSent && !res.destroyed) res.setHeader('X-Hemline-Tryon-Sent','1');
+            });
             try {
-              const created=await clothsyPreview({model:s.model.png,garment:s.garment.png,consent:true},
+              const created=await clothsyPreview({model:s.model.bytes,garment:s.garment.bytes,consent:true},
                 {signal:sending,requestId:job.id,send:job.send});
               sending.throwIfAborted();
               job.upstreamId=created.id;
               job.uploadExpiresAt=created.uploadExpiresAt;
-              s.model.png=s.garment.png=null;
+              s.model.bytes=s.garment.bytes=null;
               job.polls=0;
               job.nextPoll=0;
             } catch (error) {
@@ -206,8 +226,9 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
               job.bytes=image.bytes;
               job.type=image.type;
             }
-          }).catch(()=>{
+          }).catch(error=>{
             job.status='failed';
+            job.errorStatus=error instanceof PreviewError?error.status:502;
           }).finally(()=>{
             if (!signal.aborted && job.status!=='pending') {
               job.send=null;
@@ -222,10 +243,16 @@ function fittingLab({readInput,send,reply,ttlMs,live}) {
       }
       return reply(res,200,{id:job.id,status:job.status,
         resultUrl:job.bytes?prefix+'/result/'+job.id:null,
-        ...(job.status==='failed'?{message:s.live?'Clothsy result unavailable. Check usage before starting another run.':
+        ...(job.status==='failed'?{errorStatus:s.live?job.errorStatus||504:undefined,message:s.live?'Clothsy result unavailable. Check usage before starting another run.':
           'Simulated failure. Your previews are ready for a retry.'}:{})});
     }
     if (action==='result' && job.bytes) {
+      s.readers++;
+      res.once('close',()=>{
+        s.readers--;
+        if (res.writableFinished) s.delivered=true;
+        s.touched=now();
+      });
       res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
       return send(res,200,job.type,job.bytes);
     }

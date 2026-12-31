@@ -90,3 +90,39 @@ test('session expiry rejects further uploads',async t=>{
   await wait(100);
   assert.equal((await add('model',layer([1,2,3,255],0))).status,404);
 });
+
+test('under pressure only stale sessions are reclaimed, oldest idle first',async t=>{
+  let time=Date.now();
+  const {http,root,add}=await lab(t,{now:()=>time});
+  const create=()=>http('/api/fitting','POST',{'X-Hemline-Consent':'synthetic'});
+  const allocate=async()=>{
+    const r=await create();
+    assert.equal(r.status,201);
+    return '/api/fitting/'+(await r.json()).id;
+  };
+  const staged=await allocate();
+  const second=await allocate();
+  for (let i=0;i<5;i++) await allocate();
+  assert.equal((await create()).status,429);
+  time+=16000;
+  const put=path=>http(path+'/images','POST',{'X-Input':'model','Content-Type':'image/png'},layer([1,1,1,255],0));
+  assert.equal((await put(staged)).status,201);
+  await allocate();
+  assert.equal((await add('model',layer([1,1,1,255],0))).status,404);
+  assert.equal((await put(second)).status,201);
+  assert.equal((await put(staged)).status,409);
+  time+=300001;
+  for (let i=0;i<8;i++) await allocate();
+  assert.equal((await put(root)).status,404);
+});
+
+test('a pending job remains protected between polls when all slots are occupied',async t=>{
+  let time=Date.now();
+  const {http,start,inputs}=await lab(t,{now:()=>time});
+  const job=await (await start(await inputs())).json();
+  time+=70000;
+  const create=()=>http('/api/fitting','POST',{'X-Hemline-Consent':'synthetic'});
+  for (let i=0;i<7;i++) assert.equal((await create()).status,201);
+  assert.equal((await create()).status,429);
+  assert.equal((await http(job.pollUrl)).status,200);
+});

@@ -12,7 +12,7 @@
 <header>
   <a href="./index.html" class="brand" aria-label="Back to Hemline comparison">Hemline<span>.</span></a>
   <a href="./index.html" class="back">← Compare coats</a>
-  <span class="badge" id="badge">Local simulation</span>
+  <span class="badge" id="badge" role="status">Simulated · Local only</span>
   <button id="delete" class="quiet">Clear local data</button>
 </header>
 <main>
@@ -25,7 +25,7 @@
   <div id="work">
     <div class="title">
       <h1>Fitting <em>lab</em></h1>
-      <p>Layer a garment on a mannequin. See the outlines together before you compare.</p>
+      <p>Put two garments on the same model. Compare both results in one shared view before you decide.</p>
     </div>
     <div class="layout">
       <section class="source" aria-label="Input studio">
@@ -37,14 +37,18 @@
           </label>
           <label class="mode-option" id="mode-live">
             <input type="radio" name="mode" value="clothsy" disabled aria-describedby="live-note">
-            <span><b>Clothsy</b><small id="live-note">Checking whether this server allows Clothsy…</small></span>
+            <span><b>Live Clothsy</b><small id="live-note">Checking whether this server allows Clothsy…</small></span>
           </label>
         </fieldset>
+        <div class="usage">
+          <strong id="usage" role="status">0 live try-ons sent this page</strong>
+          <small>100 free team credits · Page count only. Check Clothsy for actual usage.</small>
+        </div>
         <p class="lifetime"><strong>Local jobs expire in 5 minutes.</strong> Clothsy uploads are available for 24 hours. Switching modes or clearing local data cannot delete an upload at Clothsy.</p>
         <p id="mode-status" class="sr" role="status"></p>
-        <div class="row"><h2>Choose two images</h2><button id="samples" class="link">Reset samples</button></div>
+        <div class="row"><h2>One model, two garments</h2><button id="samples" class="link">Reset samples</button></div>
         <p class="hint" id="hint">Synthetic artwork only · PNG or JPEG · Up to 4 MB per file<br>128–4096 px per side, up to 12 megapixels. No personal photos.</p>
-        <div class="pair">
+        <div class="pair trio">
           <section class="layer" id="model">
             <div class="tile"><span>01</span><img alt="Model preview" hidden><small class="placeholder">Model</small></div>
             <div class="tile-info"><div><h3>Model</h3><small id="model-info"></small></div>
@@ -52,18 +56,32 @@
             <input type="file" accept="image/jpeg,image/png" hidden>
           </section>
           <section class="layer" id="garment">
-            <div class="tile"><span>02</span><img alt="Garment preview" hidden><small class="placeholder">Garment</small></div>
-            <div class="tile-info"><div><h3>Garment</h3><small id="garment-info"></small></div>
-              <button class="choose" aria-label="Choose garment image">Choose</button></div>
+            <div class="tile"><span class="side-mark">A</span><img alt="Garment A preview" hidden><small class="placeholder">Garment A</small></div>
+            <div class="tile-info"><div><h3>Garment A</h3><small id="garment-info"></small></div>
+              <button class="choose" aria-label="Choose garment A image">Choose</button></div>
+            <input type="file" accept="image/jpeg,image/png" hidden>
+          </section>
+          <section class="layer" id="garmentB">
+            <div class="tile"><span class="side-mark b">B</span><img alt="Garment B preview" hidden><small class="placeholder">Garment B</small></div>
+            <div class="tile-info"><div><h3>Garment B</h3><small id="garmentB-info"></small></div>
+              <button class="choose" aria-label="Choose garment B image">Choose</button></div>
             <input type="file" accept="image/jpeg,image/png" hidden>
           </section>
         </div>
-        <div class="rack" role="group" aria-label="Sample garments">
-          <button data-coat="trench">Trench</button><button data-coat="box">Crop</button>
-          <button data-coat="wrap">Wrap</button><button data-coat="jean">Utility</button>
+        <div class="racks" id="racks">
+          <div class="rack" role="group" aria-label="Sample garment for A">
+            <span class="rack-side">A</span>
+            <button data-side="A" data-coat="trench">Trench</button><button data-side="A" data-coat="box">Crop</button>
+            <button data-side="A" data-coat="wrap">Wrap</button><button data-side="A" data-coat="jean">Utility</button>
+          </div>
+          <div class="rack" role="group" aria-label="Sample garment for B">
+            <span class="rack-side b">B</span>
+            <button data-side="B" data-coat="trench">Trench</button><button data-side="B" data-coat="box">Crop</button>
+            <button data-side="B" data-coat="wrap">Wrap</button><button data-side="B" data-coat="jean">Utility</button>
+          </div>
         </div>
         <details id="adjust">
-          <summary>Adjust garment placement</summary>
+          <summary>Adjust placement for both garments</summary>
           <div class="sliders">
             <label>Scale <output id="size-label">100%</output><input id="size" type="range" min="40" max="150" step="1" value="100"></label>
             <label>Height <output id="shift-label">0%</output><input id="shift" type="range" min="-35" max="35" value="0"></label>
@@ -71,23 +89,39 @@
           <label class="check"><input id="white" type="checkbox">Remove a plain white garment background</label>
         </details>
         <p id="notice" role="alert" hidden></p>
-        <label class="check consent" id="mock-consent"><input type="checkbox" id="consent">I have permission to use both synthetic images and agree to temporary processing on this device.</label>
+        <details id="reuse" hidden>
+          <summary>Already have a preview? Reuse one side</summary>
+          <p class="hint">Choose your saved result for the same model and garment. It stays in this tab for up to five minutes. Only the other side needs a new try-on.</p>
+          <div class="choices">
+            <button data-reuse="A">Use saved A</button>
+            <button data-reuse="B">Use saved B</button>
+          </div>
+          <input type="file" id="saved" accept="image/jpeg,image/png" hidden>
+        </details>
+        <label class="check consent" id="mock-consent"><input type="checkbox" id="consent">I have permission to use these synthetic images and agree to temporary processing on this device.</label>
         <fieldset class="live-consent" id="live-consent" hidden>
           <legend>Confirm for this Clothsy run only</legend>
-          <label class="check"><input type="checkbox" data-agree="adult">The person is 18 or older and consents to this try-on. I have permission to use both images.</label>
-          <label class="check"><input type="checkbox" data-agree="send">Send both images to Clothsy to create one try-on.</label>
-          <label class="check"><input type="checkbox" data-agree="credits">This run may use Clothsy credits.</label>
+          <label class="check"><input type="checkbox" data-agree="adult">I have rights to all selected images. The model is a synthetic adult or a real adult (18+) who agreed to this try-on.</label>
+          <label class="check"><input type="checkbox" data-agree="send">Send the person image with each selected garment to Clothsy. Each garment is a separate try-on.</label>
+          <label class="check"><input type="checkbox" data-agree="credits">Each try-on in this run may use Clothsy credits.</label>
           <label class="check"><input type="checkbox" data-agree="local">I understand that Clothsy uploads are available for 24 hours. Local cleanup cannot delete them. Cancel stops local waiting and cannot guarantee a refund.</label>
           <p class="agree-note">These boxes clear after every run, retry, image change, cancel or delete.</p>
         </fieldset>
         <div class="run-row">
-          <button class="solid" id="run" disabled>Run fitting →</button>
-          <button id="cancel" hidden>Cancel fitting</button>
-          <label class="check test"><input type="checkbox" id="fail">Simulate a failure</label>
+          <button class="solid" id="run" disabled>Run both fittings →</button>
+          <button id="cancel" hidden>Cancel</button>
+          <label class="test" for="fail">Simulate a failure
+            <select id="fail"><option value="">None</option><option value="A">A</option><option value="B">B</option><option value="AB">Both</option></select></label>
         </div>
       </section>
       <section class="output" aria-label="Fitting result">
-        <div class="row"><h2>Preview</h2><span id="state">Ready to start</span></div>
+        <div class="row"><h2 id="compare" tabindex="-1">Compare</h2><span id="state">Ready to start</span></div>
+        <div id="views" class="views" role="group" aria-label="Shared view for A and B">
+          <button data-view="both" aria-pressed="true">Side by side</button>
+          <button data-view="slide" aria-pressed="false">Slider</button>
+          <button data-view="A" aria-pressed="false">A only</button>
+          <button data-view="B" aria-pressed="false">B only</button>
+        </div>
         <div class="stage">
           <div class="tick"></div>
           <div id="standby">
@@ -99,11 +133,61 @@
               <path d="M161 23q0 16-13 17 13 1 13 17 0-16 13-17-13-1-13-17Z" fill="currentColor"/>
             </svg>
             <h3 id="standby-heading">Your pair is waiting</h3>
-            <p id="standby-copy">Confirm permission and run a fitting to see the two layers together.</p>
+            <p id="standby-copy">Confirm permission and run both fittings to compare A and B on the same model.</p>
           </div>
-          <img id="result" alt="Simulated local overlay of the garment and mannequin" hidden>
+          <div id="duo" class="duo both" hidden>
+            <figure class="side" data-side="A">
+              <b class="tag">A</b><span class="pill" data-pill>Idle</span>
+              <img data-img alt="" hidden>
+              <div class="side-msg" data-msg>
+                <div class="pulse" aria-hidden="true"></div>
+                <p class="side-head" data-head></p><p class="side-copy" data-copy></p>
+                <button class="solid small" data-retry="A" hidden>Retry A</button>
+              </div>
+            </figure>
+            <figure class="side" data-side="B">
+              <b class="tag b">B</b><span class="pill" data-pill>Idle</span>
+              <img data-img alt="" hidden>
+              <div class="side-msg" data-msg>
+                <div class="pulse" aria-hidden="true"></div>
+                <p class="side-head" data-head></p><p class="side-copy" data-copy></p>
+                <button class="solid small" data-retry="B" hidden>Retry B</button>
+              </div>
+            </figure>
+            <i id="split" aria-hidden="true"></i>
+          </div>
+          <div id="guide" aria-hidden="true" hidden></div>
           <span class="stamp" id="stamp">Simulated overlay</span>
         </div>
+        <div id="scrub" class="scrub" hidden>
+          <label for="divider">A</label><input type="range" id="divider" min="0" max="100" value="50" aria-label="Share of A shown"><span>B</span>
+        </div>
+        <div class="captions"><p id="cap-A"></p><p id="cap-B"></p></div>
+        <section id="decision" aria-label="Shopping decision" hidden>
+          <div class="tools">
+            <button id="swap">Swap A ↔ B</button>
+            <label class="check"><input type="checkbox" id="lines">Hem guide</label>
+          </div>
+          <div id="align" hidden>
+            <label for="height">Line position · visual guide only, no size or fit prediction</label>
+            <input type="range" min="10" max="90" value="65" id="height">
+          </div>
+          <h3>Which would you keep?</h3>
+          <div class="choices" role="group" aria-label="Choose a favorite">
+            <button data-keep="A" aria-pressed="false">Keep A</button>
+            <button data-keep="B" aria-pressed="false">Keep B</button>
+          </div>
+          <div class="reasons" role="group" aria-label="Reason for keeping">
+            <button data-reason aria-pressed="false">Silhouette</button>
+            <button data-reason aria-pressed="false">Color</button>
+            <button data-reason aria-pressed="false">Price</button>
+            <button data-reason aria-pressed="false">Versatility</button>
+          </div>
+          <p id="choice" role="status"></p>
+          <button id="copy" class="solid" disabled>Copy decision receipt</button>
+          <p id="copy-status" role="status"></p>
+          <textarea id="manual" readonly hidden rows="6" aria-label="Plain-text decision receipt"></textarea>
+        </section>
         <ol class="track" aria-label="Local job progress">
           <li>Inputs</li><li>Create</li><li>Poll</li><li>Result</li>
         </ol>

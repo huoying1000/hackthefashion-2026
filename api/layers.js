@@ -1,6 +1,6 @@
 'use strict';
-// The browser decodes source files, then sends only a fixed-size canvas PNG.
-// Never decode arbitrary image formats or retain metadata on this side.
+// The browser decodes source files first. Mock uses fixed-size PNG layers.
+// Live uses an opaque canvas JPEG at the original aspect ratio.
 const { inflateSync, deflateSync, crc32 } = require('node:zlib');
 const { PreviewError } = require('./previews');
 const width = 560, height = 820, stride = width * 4;
@@ -87,4 +87,37 @@ function combine(model, coat) {
   return encode(out);
 }
 
-module.exports={encode,decode,combine};
+// Accept the browser encoder's single-scan baseline JPEG structure. Discard
+// APP and comment segments, never accept trailing bytes or a second stream.
+function cleanJpeg(data) {
+  if (data.length<4 || data.readUInt16BE(0)!==0xffd8 || data.readUInt16BE(data.length-2)!==0xffd9) throw invalid();
+  const parts=[data.subarray(0,2)];
+  let frame=false,quant=false,huffman=false;
+  for (let p=2,n=0; p+4<data.length && n<128; n++) {
+    const tag=data[p+1], size=data.readUInt16BE(p+2), end=p+2+size;
+    if (data[p]!==255 || size<2 || end>data.length-2) throw invalid();
+    if (tag===0xc0) {
+      if (frame || size!==17 || data[p+4]!==8 || data[p+9]!==3) throw invalid();
+      const w=data.readUInt16BE(p+7), h=data.readUInt16BE(p+5);
+      if (Math.min(w,h)<128 || Math.max(w,h)>1600) throw invalid();
+      frame=true;
+    } else if (tag===0xdb) quant=true;
+    else if (tag===0xc4) huffman=true;
+    else if (tag===0xda) {
+      if (!frame || !quant || !huffman || size!==12 || data[p+4]!==3 || end>=data.length-2) throw invalid();
+      for (let i=end;i<data.length-2;i++) {
+        if (data[i]===255 && data[++i]!==0) throw invalid();
+      }
+      parts.push(data.subarray(p));
+      return Buffer.concat(parts);
+    } else if (tag===0xfe || (tag>=0xe0 && tag<=0xef)) {
+      p=end;
+      continue;
+    } else throw invalid();
+    parts.push(data.subarray(p,end));
+    p=end;
+  }
+  throw invalid();
+}
+
+module.exports={encode,decode,combine,cleanJpeg};

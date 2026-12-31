@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parseEnv} = require('node:util');
 const {PreviewError} = require('./previews');
-const {ORIGIN, CREATE, UPLOAD} = require('./clothsy');
+const {ORIGIN, CREATE, UPLOAD, signedImage} = require('./clothsy');
 
 const unavailable = () => new PreviewError(503, 'Clothsy configuration unavailable. Use local simulation.');
 
@@ -30,17 +30,15 @@ async function readServerKey(standalone, files = fs) {
 
 // One closure per fitting. Resolve the credential only at the first authorized
 // upload and drop the closure on completion, failure, deletion or expiry.
-function createTransport({standalone = false, readKey = () => readServerKey(standalone),
+function createTransport({standalone = false, readKey = () => readServerKey(standalone), onDispatch,
                           fetchImpl = globalThis.fetch} = {}) {
   let key;
   return async function send(url, {method, headers, body, signal}) {
     signal.throwIfAborted();
-    const endpoint = new URL(url);
     const uploadOrCreate = method === 'POST' && (url === UPLOAD || url === CREATE);
     const poll = method === 'GET' && url.startsWith(CREATE + '/') &&
       /^[a-zA-Z0-9_-]{1,256}$/.test(url.slice(CREATE.length + 1));
-    const image = method === 'GET' && endpoint.origin === ORIGIN &&
-      !endpoint.username && !endpoint.password && endpoint.pathname.startsWith('/i/');
+    const image = method === 'GET' && url.startsWith(ORIGIN+'/i/') && signedImage(url)===url;
     if (!uploadOrCreate && !poll && !image) throw new PreviewError(502, 'Invalid service destination.');
     const outgoing = new Headers(image ? undefined : headers);
     if (!image) {
@@ -50,8 +48,10 @@ function createTransport({standalone = false, readKey = () => readServerKey(stan
     }
     signal.throwIfAborted();
     try {
-      return await fetchImpl(url, {method, body, signal, headers:outgoing,
+      const response=fetchImpl(url, {method, body, signal, headers:outgoing,
         redirect:'error', credentials:'omit', cache:'no-store'});
+      if (url===CREATE) onDispatch?.();
+      return await response;
     } catch {
       signal.throwIfAborted();
       throw new PreviewError(502, 'Clothsy connection interrupted. Check job status before trying again.');
